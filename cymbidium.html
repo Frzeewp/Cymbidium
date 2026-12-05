@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cymbidium Point-Lines</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+  <body>
+    <canvas id="c"></canvas>
+    <script>
+      // Orchid spike
+      const FLOWERS = 9;
+      const BUDS    = 3;
+      const FSIZE   = 0.5;
+      const FACE    = 0.6;
+      const T0      = 0.15;
+      const T1      = 0.84;
+      const FALL    = 0.25;
+      const PED     = 0.42;
+      const STEMD   = 2.4;
+
+      // Tepals
+      const WIDTH = 0.62;
+      const TIP   = 0.95;
+      const VEIN  = 0.24;
+
+      // Lip (labellum) and column
+      const LIP      = 1.3;
+      const CURL     = 1.6;
+      const CAP      = 1.4;
+      const SPOT_MIN = 38;
+      const SPOT_MAX = 54;
+
+      // Foliage and calla lilies
+      const NLEAF  = 7;
+      const NGRASS = 5;
+      const LEAFW  = 0.135;
+      const CALLA  = 0.6;
+      const CLEAR  = 0.12;
+
+      // Rendering
+      const DENS   = 1;
+      const WEB    = 0.3;
+      const WOBBLE = 0.036;
+      const PAD    = 1.16;
+
+      const COLORS = {
+        // tepals
+        amber: [0.78, 0.50, 0.10], 
+        gold: [0.95, 0.74, 0.12], 
+        pale: [1.00, 0.88, 0.45],
+        
+        // lip
+        lipCream: [1.00, 0.88, 0.46], 
+        lipCenter: [1.00, 0.95, 0.72],
+        lipRim: [0.94, 0.50, 0.12], 
+        burgundy: [0.42, 0.03, 0.07],
+
+        // column
+        column: [1.00, 0.90, 0.56], 
+        cap: [1.00, 0.97, 0.88],
+
+        // greenery
+        stem: [0.35, 0.40, 0.12],
+        leafDark: [0.05, 0.20, 0.07], 
+        leafLight: [0.20, 0.45, 0.14], 
+        leafRib: [0.50, 0.72, 0.30],
+
+        // calla lily
+        callaMagenta: [0.85, 0.15, 0.55], 
+        callaGreen: [0.72, 0.82, 0.45], 
+        spadix: [0.95, 0.80, 0.15],
+      };
+
+      const BASE = [0, -1.5, 0];
+
+      const PLAIN  = 0;
+      const GLOSSY = 1;
+      const GRASS  = 2;
+
+      // Leaves [fan angle (rad), length, bend, lean in z (+/-)]
+      const LEAF_SPECS = [
+        [-1.05, 1.9, 0.8, -1.1],
+        [-0.65, 2.4, 1.1,  1.1],
+        [-0.28, 2.9, 1.0, -1.1],
+        [ 0.08, 2.7, 1.15, 1.1],
+        [ 0.45, 2.5, 1.05, -1.1],
+        [ 0.80, 2.1, 0.9,  1.1],
+        [ 1.10, 1.8, 0.7, -1.1],
+      ];
+
+      // Grass [fan angle (rad), length, bend, bend curve exponent]
+      const GRASS_SPECS = [
+        [-0.45, 4.2, 5.2, 3.4],
+        [-0.05, 4.6, 5.6, 3.6],
+        [ 0.35, 4.2, 5.0, 3.2],
+        [ 0.75, 3.8, 5.0, 3.2],
+        [-0.85, 3.6, 4.8, 3.0],
+      ];
+
+      // Calla stems
+      const CALLA_STEMS = [
+        [BASE, [-0.05, -0.6, 0.08], [-0.55,  0.0,  0.05], [-1.25, -0.1, 0.75]],
+        [[0.03, -1.5, 0.04], [-0.2, -1.0, 0.1], [-0.8,  -0.75, 0.1], [-1.4,  -1.0, 0.8]],
+      ];
+
+      // Tepals of each flower
+      const TEPALS = [
+        { angle: 90,  length: 1.08, width: WIDTH, pitch: -0.22, bend: 0.45, cup: 0.20 },
+        { angle: 210, length: 1.05, width: WIDTH, pitch:  0.08, bend: 0.20, cup: 0.08 },
+        { angle: 330, length: 1.05, width: WIDTH, pitch:  0.08, bend: 0.20, cup: 0.08 },
+        { angle: 40,  length: 0.90, width: WIDTH + 0.07, pitch:  0.20, bend: 0.30, cup: 0.25 },
+        { angle: 140, length: 0.90, width: WIDTH + 0.07, pitch:  0.20, bend: 0.30, cup: 0.25 },
+      ];
+
+      const TAU = Math.PI * 2;
+
+      let seed     = 7;
+      let baseSeed = 7;
+
+      function rand() {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+      const randIn = (min, max) => min + (max - min) * rand();
+
+      const add       = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+      const sub       = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const scale     = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+      const dot       = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const cross     = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ];
+      const normalize = (a) => {
+        const len = Math.hypot(a[0], a[1], a[2]) || 1;
+        return [a[0] / len, a[1] / len, a[2] / len];
+      };
+      const mix = (a, b, t) => [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+      ];
+
+      const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+      const smoothstep = (edge0, edge1, x) => {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+
+      const IDENTITY = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+      const toWorldDir = (M, local) =>
+        add(scale(M.x, local[0]), add(scale(M.y, local[1]), scale(M.z, local[2])));
+      const toWorld = (M, local) => add(M.o, toWorldDir(M, local));
+
+      function makeFrame(origin, up, forward, size = 1) {
+        const z = normalize(forward);
+        const y = normalize(sub(up, scale(z, dot(up, z))));
+        const x = cross(y, z);
+        return { o: origin, x: scale(x, size), y: scale(y, size), z: scale(z, size) };
+      }
+
+      const cubicBezier = (Q) => (t) => {
+        const s = 1 - t;
+        return [0, 1, 2].map(k =>
+          s * s * s * Q[0][k] + 3 * s * s * t * Q[1][k] + 3 * s * t * t * Q[2][k] + t * t * t * Q[3][k]);
+      };
+
+      const FLOATS_PER_VERTEX = 11;
+      const BYTES_PER_VERTEX  = FLOATS_PER_VERTEX * 4;
+
+      const newGroup = () => ({ points: [], hairs: [], links: [], samples: [] });
+
+      let groups;
+      let current;
+      let owner;
+
+      const LIGHT = normalize([0.4, 0.7, 0.6]);
+
+      let avoidFlowers = null;
+      let flowerBoxes  = [];
+
+      function boundingBox(points, start) {
+        const min = [1e9, 1e9, 1e9];
+        const max = [-1e9, -1e9, -1e9];
+        for (let i = start; i < points.length; i += FLOATS_PER_VERTEX) {
+          for (let k = 0; k < 3; k++) {
+            if (points[i + k] < min[k]) min[k] = points[i + k];
+            if (points[i + k] > max[k]) max[k] = points[i + k];
+          }
+        }
+        return {
+          center: [0, 1, 2].map(k => (min[k] + max[k]) / 2),
+          radius: [0, 1, 2].map(k => (max[k] - min[k]) / 2 + 0.02),
+        };
+      }
+
+      function pushBehindFlowers(p) {
+        let z = p[2];
+        for (const box of flowerBoxes) {
+          const d = Math.hypot(
+            (p[0] - box.center[0]) / (box.radius[0] * 1.15),
+            (p[1] - box.center[1]) / (box.radius[1] * 1.15));
+          if (d >= 1.7) continue;
+          const weight = 1 - smoothstep(0.75, 1.7, d);
+          const backZ  = box.center[2] - box.radius[2] - CLEAR;
+          if (z > backZ) z += (backZ - z) * weight;
+        }
+        return [p[0], p[1], z];
+      }
+
+      function addPoint(pos, color, normal, kind, hairChance, brightness) {
+        if (avoidFlowers) pos = avoidFlowers(pos);
+        if (dot(normal, [0.2, 0.2, 1]) < 0) normal = scale(normal, -1);
+
+        const lit   = Math.max(0, dot(normal, LIGHT));
+        const shade = brightness || (kind === GLOSSY ? 0.82 + 0.24 * lit : 0.42 + 0.7 * lit);
+
+        let grain = randIn(0.86, 1.14);
+        if (rand() < 0.04) grain *= 1.4;
+        const pointSeed = rand();
+        const r = color[0] * shade * grain;
+        const g = color[1] * shade * grain;
+        const b = color[2] * shade * grain;
+
+        current.points.push(
+          pos[0], pos[1], pos[2], r, g, b, normal[0], normal[1], normal[2], pointSeed, kind);
+        const darkSpot = kind === GLOSSY && color[1] < 0.2;
+        if (rand() < 0.07 * hairChance * (darkSpot ? 0.1 : 1)) {
+          const tip = add(pos, scale(normal, 0.03));
+          current.hairs.push(
+            pos[0], pos[1], pos[2], r * 0.9, g * 0.9, b * 0.9, normal[0], normal[1], normal[2], pointSeed, 0,
+            tip[0], tip[1], tip[2],
+            Math.min(1, r * 1.3 + 0.1), Math.min(1, g * 1.3 + 0.1), Math.min(1, b * 1.3 + 0.1),
+            normal[0], normal[1], normal[2], pointSeed, 1);
+        }
+
+        if (rand() < 0.08) current.samples.push({ pos, color: [r, g, b], owner });
+      }
+
+      function addSegment(out, p, c, q, c2) {
+        out.push(
+          p[0], p[1], p[2], c[0], c[1], c[2], 0, 0, 0, rand(), 0,
+          q[0], q[1], q[2], c2[0], c2[1], c2[2], 0, 0, 0, rand(), 0);
+      }
+
+      function addSurface(fn, M, nu, nv, colorAt, kind, hairChance) {
+        const e = 0.004;
+        for (let i = 0; i < nu; i++) {
+          for (let j = 0; j < nv; j++) {
+            const u = (i + rand()) / nu;
+            const v = -1 + 2 * (j + rand()) / nv;
+            const p  = fn(u, v);
+            const du = sub(fn(u + e, v), fn(u - e, v));
+            const dv = sub(fn(u, v + 2 * e), fn(u, v - 2 * e));
+            addPoint(toWorld(M, p), colorAt(u, v), normalize(toWorldDir(M, cross(du, dv))), kind, hairChance);
+          }
+        }
+      }
+
+      function addTube(centerFn, radiusFn, nt, nr, colorAt, M, kind, hairChance) {
+        for (let i = 0; i < nt; i++) {
+          for (let j = 0; j < nr; j++) {
+            const t = (i + rand()) / nt;
+            const angle = (j + rand()) / nr * TAU;
+            const p = centerFn(t);
+
+            const tangent = normalize(sub(centerFn(Math.min(1, t + 0.01)), centerFn(Math.max(0, t - 0.01))));
+            const n = normalize(cross(tangent, Math.abs(tangent[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+            const b = cross(tangent, n);
+            const radial = add(scale(n, Math.cos(angle)), scale(b, Math.sin(angle)));
+
+            addPoint(
+              toWorld(M, add(p, scale(radial, radiusFn(t)))),
+              colorAt(t, angle),
+              toWorldDir(M, radial),
+              kind, hairChance);
+          }
+        }
+      }
+
+      function petal({
+        length, halfWidth, a, b, pitch0, bend,
+        bendPow = 1.4, claw = 0, cup = 0, fold = 0,
+        ruffle = 0, ruffleFreq = 16, waviness = 0, phase = 0, ridge = 0, symmetric = 0,
+      }) {
+        const STEPS = 48;
+        const pitchAt = (u) => pitch0 + bend * Math.pow(u, bendPow);
+
+        const outward = [0];
+        const height  = [0];
+        for (let k = 0; k < STEPS; k++) {
+          const pitch = pitchAt((k + 0.5) / STEPS);
+          outward.push(outward[k] + Math.cos(pitch) * length / STEPS);
+          height.push(height[k] + Math.sin(pitch) * length / STEPS);
+        }
+
+        const peak = Math.pow(a / (a + b), a) * Math.pow(b / (a + b), b);
+
+        return (u, v) => {
+          u = clamp(u, 0, 1);
+          const step = Math.min(STEPS - 1, Math.floor(u * STEPS));
+          const frac = u * STEPS - step;
+          let s = outward[step] + (outward[step + 1] - outward[step]) * frac;
+          let h = height[step]  + (height[step + 1]  - height[step])  * frac;
+
+          const clawFactor = claw ? 1 - claw + claw * smoothstep(0, 0.32, u) : 1;
+          const waveFactor = waviness
+            ? 1 + waviness * Math.sin(u * ruffleFreq * 0.8 + phase) * smoothstep(0.25, 0.7, u)
+            : 1;
+          const hw = halfWidth * length * Math.pow(u, a) * Math.pow(1 - u, b) / peak * clawFactor * waveFactor;
+          const av = Math.abs(v);
+
+          let d = cup * v * v * hw
+                + fold * av * hw
+                + ruffle * hw * av * av * av * Math.sin(u * ruffleFreq + (symmetric ? av : v) * 3 + phase);
+          if (ridge) {
+            d += ridge * Math.exp(-Math.pow((av - 0.12) / 0.06, 2)) * (1 - smoothstep(0.45, 0.7, u)) * smoothstep(0, 0.1, u);
+          }
+
+          const pitch = pitchAt(u);
+          s -= Math.sin(pitch) * d;
+          h += Math.cos(pitch) * d;
+          return [s, v * hw, h];
+        };
+      }
+
+      function tepalColor(u, v) {
+        const av = Math.abs(v);
+        let c = mix(COLORS.amber, COLORS.gold, smoothstep(0.04, 0.5, u));
+        c = mix(c, COLORS.pale, Math.min(1, Math.pow(av, 3) * 0.65 + smoothstep(0.78, 1, u) * 0.3));
+        const veins = 1 - VEIN * Math.pow(0.5 + 0.5 * Math.sin(v * 40), 2) * (1 - smoothstep(0.45, 0.95, u));
+        return [c[0] * veins * 1.12, c[1] * veins * 1.12, c[2] * veins * 1.12];
+      }
+
+      function leafColor(u, v) {
+        const av = Math.abs(v);
+        const c = mix(COLORS.leafDark, COLORS.leafLight, Math.min(1, 0.12 + 0.45 * u + 0.3 * (1 - av)));
+        return mix(c, COLORS.leafRib, Math.exp(-Math.pow(av / 0.1, 2)) * 0.7 * (1 - 0.5 * u));
+      }
+
+      const LIP_LEN  = 0.8 * LIP;
+      const LIP_A    = 0.9;
+      const LIP_B    = 0.8;
+      const LIP_PEAK = Math.pow(LIP_A / (LIP_A + LIP_B), LIP_A) * Math.pow(LIP_B / (LIP_A + LIP_B), LIP_B);
+
+      const lipHalfWidth = (u) =>
+        0.38 * LIP_LEN * Math.pow(u, LIP_A) * Math.pow(1 - u, LIP_B) / LIP_PEAK * (0.65 + 0.35 * smoothstep(0, 0.32, u));
+      function makeLipSpots() {
+        const spots  = [];
+        const target = Math.round(randIn(SPOT_MIN, SPOT_MAX));
+
+        const addSpot = (u, v, size) => {
+          const x = u * LIP_LEN;
+          const y = v * lipHalfWidth(u);
+          const tilt = Math.atan2(y, x + 0.25) * 0.7;
+          spots.push({
+            u, v,
+            major: (0.05 + rand() * 0.025) * size,
+            minor: 0.0095 + rand() * 0.004,
+            cos: Math.cos(tilt),
+            sin: Math.sin(tilt),
+          });
+        };
+
+        for (let tries = 0; spots.length < target && tries < 6000; tries++) {
+          const u = randIn(0.13, 0.84);
+          const v = Math.abs(rand() + rand() - 1) * 0.9;
+          const x = u * LIP_LEN;
+          const y = v * lipHalfWidth(u);
+          if (v < 0.2 && u < 0.5) continue;
+
+          const overlaps = spots.some(s => {
+            const dx = x - s.u * LIP_LEN;
+            const dy = y - s.v * lipHalfWidth(s.u);
+            return dx * dx / 0.025 + dy * dy / 0.0032 < 1;
+          });
+          if (overlaps) continue;
+
+          const size = 1.1 - 0.4 * v;
+          addSpot(u, v, size);
+          if (v > 0.09) addSpot(u + randIn(-0.012, 0.012), -v + randIn(-0.02, 0.02), size);
+        }
+        return spots;
+      }
+
+      function makeLipColor(spots) {
+        return (u, v) => {
+          const av = Math.abs(v);
+          const hw = lipHalfWidth(u);
+          let c = mix(COLORS.lipCenter, COLORS.lipCream, smoothstep(0.1, 0.75, Math.max(av, u * 0.85)));
+          c = mix(c, COLORS.lipRim, Math.max(smoothstep(0.8, 1, av), smoothstep(0.82, 1, u)) * 0.97);
+
+          const ridge = Math.exp(-Math.pow((av - 0.12) / 0.06, 2)) * smoothstep(0, 0.1, u) * (1 - smoothstep(0.45, 0.7, u));
+          c = mix(c, [1, 0.97, 0.82], ridge * 0.7);
+
+          for (const s of spots) {
+            const dx = (u - s.u) * LIP_LEN;
+            const dy = (v - s.v) * hw;
+            const along  =  dx * s.cos + dy * s.sin;
+            const across = -dx * s.sin + dy * s.cos;
+            if (along * along / (s.major * s.major) + across * across / (s.minor * s.minor) < 1) {
+              c = mix(c, COLORS.burgundy, 0.97);
+              break;
+            }
+          }
+          return c;
+        };
+      }
+
+      function addTepals(F, nu, nv) {
+        for (const t of TEPALS) {
+          const angle   = (t.angle + randIn(-4, 4)) * Math.PI / 180;
+          const radial  = add(scale(F.x,  Math.cos(angle)), scale(F.y, Math.sin(angle)));
+          const lateral = add(scale(F.x, -Math.sin(angle)), scale(F.y, Math.cos(angle)));
+          const surface = petal({
+            length: t.length,
+            halfWidth: t.width / 2,
+            a: 0.68,
+            b: TIP,
+            claw: 0.55,
+            pitch0: t.pitch + randIn(-0.05, 0.05),
+            bend: t.bend,
+            cup: t.cup,
+            ruffle: 0.06,
+            waviness: 0.025,
+            ruffleFreq: randIn(9, 13),
+            phase: randIn(0, 6),
+          });
+          addSurface(surface, { o: add(F.o, scale(radial, 0.03)), x: radial, y: lateral, z: F.z },
+                    nu, nv, tepalColor, PLAIN, 0.6);
+        }
+      }
+
+      function addLip(F, d, spots) {
+        const surface = petal({
+          length: LIP_LEN, halfWidth: 0.38, a: LIP_A, b: LIP_B,
+          claw: 0.35, pitch0: 0.72, bend: -CURL, bendPow: 2.1,
+          cup: 0.34, ruffle: 0.26, waviness: 0.07, ruffleFreq: 22,
+          phase: randIn(0, 6), ridge: 0.04 * LIP, symmetric: 1,
+        });
+        const M = {
+          o: add(F.o, add(scale(F.y, -0.04), scale(F.z, 0.05))),
+          x: scale(F.y, -1),
+          y: F.x,
+          z: F.z,
+        };
+        addSurface(surface, M, Math.round(160 * d), Math.round(104 * d), makeLipColor(spots), GLOSSY, 0.7);
+      }
+
+      function addLipLobes(F, d) {
+        const marks = [];
+        for (let k = 0; k < 5; k++) {
+          marks.push({ u: randIn(0.15, 0.7), w: randIn(0.2, 0.75), r: 0.05 + rand() * 0.03 });
+        }
+
+        for (const side of [-1, 1]) {
+          const lobe = (u, v) => {
+            const w = (v + 1) / 2;
+            const hh = 0.3 * Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * u)), 0.55);
+            return [side * (0.125 + 0.13 * w * Math.pow(hh / 0.3, 1.1)), -0.03 + 0.33 * u, 0.03 + hh * w];
+          };
+          const lobeColor = (u, v) => {
+            const w = (v + 1) / 2;
+            let c = mix(COLORS.lipCenter, COLORS.lipRim, Math.max(smoothstep(0.85, 1, w), smoothstep(0.88, 1, u)) * 0.9);
+            for (const m of marks) {
+              const du = u - m.u;
+              const dw = w - m.w;
+              if (du * du * 0.45 + dw * dw < m.r * m.r) {
+                c = mix(c, COLORS.burgundy, 0.97);
+                break;
+              }
+            }
+            return c;
+          };
+          addSurface(lobe, F, Math.round(34 * d), Math.round(26 * d), lobeColor, GLOSSY, 0.7);
+        }
+      }
+
+      function addColumn(F, d) {
+        const speckles = [];
+        for (let k = 0; k < 110; k++) {
+          speckles.push({ t: rand(), angle: rand() * TAU, size: 0.04 + rand() * 0.04 });
+        }
+
+        const B0 = [0, -0.02, 0];
+        const B1 = [0, 0.12, 0.18];
+        const B2 = [0, 0.27, 0.26];
+        const centerline = (t) =>
+          add(add(scale(B0, (1 - t) * (1 - t)), scale(B1, 2 * t * (1 - t))), scale(B2, t * t));
+
+        const columnColor = (t, angle) => {
+          for (const s of speckles) {
+            let da = Math.abs(angle - s.angle);
+            da = Math.min(da, TAU - da);
+            if ((t - s.t) * (t - s.t) * 3 + da * da * 0.12 < s.size * s.size * 0.5) return [0.45, 0.22, 0.08];
+          }
+          return COLORS.column;
+        };
+        addTube(centerline, (t) => 0.115 - 0.03 * t, Math.round(110 * d), 26, columnColor, F, GLOSSY, 0.5);
+
+        const tipDir = normalize(sub(B2, B1));
+        const capCenter = add(B2, scale(tipDir, 0.015));
+        const n = Math.round(700 * d);
+        for (let k = 0; k < n; k++) {
+          const y = 1 - 2 * (k + 0.5) / n;
+          const r = Math.sqrt(1 - y * y);
+          const a = k * 2.4;
+          const dir = [Math.cos(a) * r, y, Math.sin(a) * r];
+          const worldDir = toWorldDir(F, dir);
+          addPoint(
+            toWorld(F, add(capCenter, scale(dir, 0.05 * CAP))),
+            COLORS.cap, worldDir, GLOSSY, 0,
+            1.12 + 0.1 * Math.max(0, dot(normalize(worldDir), LIGHT)));
+        }
+      }
+
+      function addFlower(index, F) {
+        const d = (1 - 0.4 * index / (FLOWERS - 1)) * DENS * (closeUp ? 1.8 : 1);
+
+        addTepals(F, Math.round(100 * d), Math.round(60 * d));
+        const spots = makeLipSpots();
+        addLip(F, d, spots);
+        addLipLobes(F, d);
+        addColumn(F, d);
+      }
+
+      function addBud(S, T, R, size) {
+        const axis = normalize(add(scale(T, 0.6), R));
+        const M = makeFrame(add(S, scale(R, 0.04)), T, axis);
+        const len = 0.36 * size;
+        const radius = 0.075 * size;
+
+        const shape = (u, v) => {
+          const a = v * Math.PI;
+          const r = radius * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.8)), 0.8) * (1 - 0.35 * u) * (1 + 0.14 * Math.cos(5 * a));
+          return [Math.cos(a) * r, Math.sin(a) * r, len * u];
+        };
+        const color = (u, v) =>
+          mix([0.45, 0.62, 0.12], [0.85, 0.8, 0.25], Math.pow(u, 1.6) * (0.8 + 0.2 * Math.cos(5 * v * Math.PI)));
+
+        addSurface(shape, M, 60, 32, color, PLAIN, 0.5);
+      }
+
+      function addWeb(group) {
+        const cell = 0.3;
+        const buckets = new Map();
+        for (const s of group.samples) {
+          const key = [0, 1, 2].map(q => Math.floor(s.pos[q] / cell)).join();
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(s);
+        }
+
+        buckets.forEach(list => {
+          for (const s of list) {
+            if (rand() > WEB) continue;
+            const other = list[(rand() * list.length) | 0];
+            const dist = Math.hypot(...sub(s.pos, other.pos));
+            if (dist < 0.05 || dist > 0.3 || (other.owner === s.owner && rand() < 0.6)) continue;
+            addSegment(group.links, s.pos, scale(s.color, 0.8), other.pos, scale(other.color, 0.8));
+          }
+        });
+      }
+
+      let sceneCenter = [0, 0.5];
+      let sceneWidth  = 4.5;
+      let sceneHeight = 4.5;
+
+      function measure() {
+        let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (const group of [groups.main, groups.calla]) {
+          const P = group.points;
+          for (let i = 0; i < P.length; i += FLOATS_PER_VERTEX) {
+            const x = P[i];
+            const y = P[i + 1];
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+        sceneCenter = [(x0 + x1) / 2, (y0 + y1) / 2];
+        sceneWidth  = x1 - x0;
+        sceneHeight = y1 - y0;
+      }
+
+      function buildSpike() {
+        const stem = cubicBezier([BASE, [-0.1, 0.4, 0.03], [-0.05, 2.8, 0.1], [0.65, 2.45, 0.14]]);
+        const tangentAt = (t) => normalize(sub(stem(Math.min(1, t + 0.01)), stem(Math.max(0, t - 0.01))));
+
+        addTube(
+          stem,
+          (t) => 0.07 * (1 - 0.62 * t) + 0.008,
+          Math.round(260 * STEMD), 14,
+          (t, angle) => mix(COLORS.stem, [0.5, 0.5, 0.2], t * 0.4 * (0.5 + 0.5 * Math.sin(angle))),
+          IDENTITY, PLAIN, 0.2);
+
+        for (let k = 0; k < FLOWERS + BUDS; k++) {
+          owner = k + 1;
+          const isBud = k >= FLOWERS;
+          const t = isBud ? T1 + 0.06 + 0.06 * (k - FLOWERS) : T0 + (T1 - T0) * k / (FLOWERS - 1);
+          const size = 1 - FALL * (t - T0) / (1 - T0);
+
+          const S = stem(t);
+          const T = tangentAt(t);
+          const N1 = normalize(cross(T, [0, 0, 1]));
+          const B1 = cross(T, N1);
+          const angle = k * 2.399963 + randIn(-0.2, 0.2);
+          const outward = add(scale(N1, Math.cos(angle)), scale(B1, Math.sin(angle)));
+          const stalkDir = normalize(add(outward, [0, 0, 0.6]));
+
+          if (isBud) {
+            addBud(S, T, stalkDir, size);
+            continue;
+          }
+
+          const O = add(S, scale(stalkDir, PED * size));
+          addTube(
+            (u) => add(add(S, scale(sub(O, S), u)), [0, 0.03 * Math.sin(Math.PI * u), 0]),
+            () => 0.022 * size + 0.005,
+            40, 8, () => COLORS.stem, IDENTITY, PLAIN, 0.2);
+
+          const facing = normalize(add(
+            add(scale([0, 0, 1], FACE), scale(outward, 1 - FACE)),
+            add(scale(T, 0.15), [randIn(-0.1, 0.1), randIn(-0.1, 0.1), 0])));
+          const F0 = makeFrame(O, T, facing);
+          const roll = randIn(-0.3, 0.3);
+
+          const firstVertex = current.points.length;
+          addFlower(k, makeFrame(O, add(scale(F0.y, Math.cos(roll)), scale(F0.x, Math.sin(roll))), facing, FSIZE * size));
+          flowerBoxes.push(boundingBox(current.points, firstVertex));
+        }
+      }
+
+      function addBlade(angle, surface, nu, nv, colorAt, kind, hairChance, zTilt, zFacing) {
+        const sign = angle >= 0 ? 1 : -1;
+        const lengthDir = normalize([Math.sin(angle), Math.cos(angle), zTilt]);
+        let facing = [sign * Math.cos(angle), -sign * Math.sin(angle), zFacing];
+        facing = normalize(sub(facing, scale(lengthDir, dot(facing, lengthDir))));
+
+        const M = {
+          o: add(BASE, [randIn(-0.02, 0.02), randIn(-0.02, 0.02), randIn(-0.02, 0.02)]),
+          x: lengthDir,
+          y: cross(facing, lengthDir),
+          z: facing,
+        };
+        addSurface(surface, M, nu, nv, colorAt, kind, hairChance);
+      }
+
+      function buildFoliage() {
+        avoidFlowers = pushBehindFlowers;
+
+        owner = 50;
+        LEAF_SPECS.slice(0, NLEAF).forEach(([fanAngle, length, bend, lean]) => {
+          const L = length * randIn(0.94, 1.06);
+          const angle = fanAngle + randIn(-0.06, 0.06);
+          const surface = petal({
+            length: L, halfWidth: LEAFW / L, a: 0.5, b: 0.8,
+            pitch0: 0, bend: bend + randIn(-0.1, 0.1), fold: 0.6,
+          });
+          addBlade(angle, surface, 240, 18, leafColor, PLAIN, 0.4, lean * 0.22, lean);
+        });
+
+        owner = 60;
+        GRASS_SPECS.slice(0, NGRASS).forEach(([fanAngle, length, bend, bendPow]) => {
+          const L = length * randIn(0.95, 1.05);
+          const angle = fanAngle + randIn(-0.05, 0.05);
+          const surface = petal({
+            length: L, halfWidth: 0.0072 / L, a: 0.15, b: 0.3,
+            pitch0: 0.05, bend: bend + randIn(-0.2, 0.2), bendPow,
+          });
+          addBlade(angle, surface, 900, 3, (u) => mix([0.3, 0.62, 0.18], [0.52, 0.8, 0.3], u), GRASS, 0, 0, 0.1);
+        });
+
+        avoidFlowers = null;
+      }
+
+      const spatheFront = (th) => Math.exp(-Math.pow(Math.abs(th) / 0.7, 1.5));
+
+      function buildCallas() {
+        CALLA_STEMS.forEach((controlPoints, i) => {
+          owner = 100 + i;
+          const stem  = cubicBezier(controlPoints);
+          const dir   = normalize(sub(stem(1), stem(0.96)));
+          const M     = makeFrame(stem(1), [0, 1, 0.2], dir, CALLA);
+          const phase = randIn(0, 6);
+
+          avoidFlowers = pushBehindFlowers;
+          addTube(stem, () => 0.016, 160, 8, () => [0.36, 0.55, 0.2], IDENTITY, PLAIN, 0);
+          avoidFlowers = null;
+
+          const spathe = (u, v) => {
+            const th = v * Math.PI;
+            const front = spatheFront(th);
+            const zn = u * (0.78 + 0.22 * front) * (1 + 0.035 * Math.sin(th * 5 + phase) * (1 - front));
+            const r = (0.05 + 0.3 * Math.pow(zn, 1.5) + 0.08 * smoothstep(0.8, 1, u) * (1 - 0.5 * front))
+                    * (1 + 0.06 * Math.sin(th * 4 + phase) * smoothstep(0.5, 1, u) * (1 - front));
+            const curl = front * smoothstep(0.6, 1, u);
+            return [r * Math.sin(th), r * Math.cos(th) + 0.22 * curl * curl, 0.8 * zn - 0.16 * curl * curl];
+          };
+          const spatheColor = (u, v) => {
+            const front = spatheFront(v * Math.PI);
+            let c = mix(COLORS.callaGreen, COLORS.callaMagenta, smoothstep(0.06, 0.42, u));
+            c = mix(c, [0.7, 0.06, 0.42], 0.35 * front * smoothstep(0.6, 1, u));
+            return mix(c, [1, 0.62, 0.85], 0.25 * smoothstep(0.82, 1, u));
+          };
+          addSurface(spathe, M, 110, 76, spatheColor, PLAIN, 0.03);
+
+          addTube((t) => [0, -0.02, 0.18 + 0.38 * t], (t) => 0.03 * (1 - 0.35 * t * t * t),
+                  50, 8, () => COLORS.spadix, M, PLAIN, 0);
+        });
+      }
+
+      function buildVase() {
+        owner = 200;
+        const cx = 0.05;
+        const R = 0.72;
+        const glass = [0.45, 0.65, 0.75];
+        const lines = [0.25, 0.4, 0.45];
+        const RINGS = [-1.65, -1.2, -0.7, -0.2];
+
+        for (let k = 0; k < 5000; k++) {
+          const a = rand() * TAU;
+          const y = randIn(-1.65, -0.2);
+          addPoint([cx + R * Math.cos(a), y, R * Math.sin(a)], glass, [Math.cos(a), 0, Math.sin(a)], PLAIN, 0);
+        }
+
+        for (let k = 0; k < 28; k++) {
+          const a = k / 28 * TAU;
+          const x = cx + R * Math.cos(a);
+          const z = R * Math.sin(a);
+          addSegment(current.links, [x, -1.65, z], lines, [x, -0.2, z], lines);
+        }
+        RINGS.forEach(y => {
+          for (let k = 0; k < 64; k++) {
+            const a = k / 64 * TAU;
+            const b = (k + 1) / 64 * TAU;
+            addSegment(current.links,
+              [cx + R * Math.cos(a), y, R * Math.sin(a)], lines,
+              [cx + R * Math.cos(b), y, R * Math.sin(b)], lines);
+          }
+        });
+
+        current.samples = [];
+      }
+
+      function build() {
+        seed = baseSeed;
+        groups = { main: newGroup(), calla: newGroup(), vase: newGroup() };
+        current = groups.main;
+        owner = 0;
+        avoidFlowers = null;
+        flowerBoxes = [];
+
+        if (closeUp) {
+          addFlower(0, makeFrame([0, 0, 0], [0, 1, 0], [0, 0, 1], 1));
+          addWeb(groups.main);
+          upload();
+          return;
+        }
+
+        buildSpike();
+        buildFoliage();
+        addWeb(groups.main);
+
+        current = groups.calla;
+        buildCallas();
+        addWeb(groups.calla);
+
+        current = groups.vase;
+        buildVase();
+
+        measure();
+        upload();
+      }
+
+      const canvas = document.getElementById('c');
+      const gl = canvas.getContext('webgl', { antialias: true });
+
+      const VERTEX_SHADER = `
+        attribute vec3 aPos;
+        attribute vec3 aColor;
+        attribute vec3 aNormal;
+        attribute vec2 aSeed;      // x: per-point random number, y: kind (0 plain, 1 glossy, 2 grass; hair: 0 root, 1 tip)
+
+        uniform float uTime, uAmp, uScaleX, uScaleY, uPointSize, uHair, uDepthBias;
+        uniform mat3 uRot;
+        uniform vec3 uCenter;
+        varying vec3 vColor;
+
+        void main() {
+          vec3 p = aPos;
+          float t = uTime;
+
+          float kind  = uHair > 0.5 ? 0.0 : aSeed.y;
+          float glossy = step(0.5, kind) * step(kind, 1.5);
+          float amp = uAmp * (1.0 + 0.3 * glossy + 0.6 * step(1.5, kind));    // grass sways most
+
+          // slow sway
+          p += amp * vec3(sin(p.y * 1.3 + t * 0.5  + p.z * 0.7),
+                          sin(p.z * 1.1 + t * 0.45 + p.x * 0.8),
+                          sin(p.x * 1.2 + t * 0.4  + p.y * 0.9));
+          // fast flutter
+          p += amp * 0.3 * vec3(sin(p.y * 9.0 + t * 1.7 + aSeed.x * 6.0),
+                                sin(p.z * 8.0 + t * 1.5),
+                                sin(p.x * 9.0 + t * 1.9));
+          // shimmer along the surface normal
+          p += aNormal * sin(t * 2.3 + aSeed.x * 40.0) * 0.006 * (1.0 + glossy);
+          // hairs wiggle more toward their tip
+          if (uHair > 0.5) {
+            p += vec3(sin(t * 2.0 + aSeed.x * 30.0),
+                      cos(t * 1.7 + aSeed.x * 20.0),
+                      sin(t * 1.3 + aSeed.x * 9.0)) * 0.025 * aSeed.y;
+          }
+          // the whole plant leans a little, more toward the top
+          float h = clamp((p.y + 1.5) / 3.5, 0.0, 1.0);
+          p.x += sin(t * 0.6 + p.y * 0.5) * 0.05 * h * h;
+          p.z += cos(t * 0.5) * 0.03 * h * h;
+
+          // mouse rotation, then perspective (camera distance 7)
+          p = uRot * (p - uCenter);
+          float k = 7.0 / (7.0 - p.z);
+          gl_Position = vec4(p.x * uScaleX * k, p.y * uScaleY * k, -p.z / 8.0 - uDepthBias, 1.0);
+          gl_PointSize = uPointSize * k * (0.7 + aSeed.x * 0.8);
+
+          vColor = aColor * (1.0 + 0.18 * glossy * sin(t * 3.0 + aSeed.x * 50.0));
+        }
+      `;
+
+      const FRAGMENT_SHADER = `
+        precision mediump float;
+        varying vec3 vColor;
+        uniform float uAlpha, uRound;
+
+        void main() {
+          if (uRound > 0.5) {                       // draw points as discs, not squares
+            vec2 d = gl_PointCoord - 0.5;
+            if (dot(d, d) > 0.25) discard;
+          }
+          gl_FragColor = vec4(min(vColor, 1.0), uAlpha);
+        }
+      `;
+
+      function compileShader(type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(shader));
+        return shader;
+      }
+
+      const program = gl.createProgram();
+      gl.attachShader(program, compileShader(gl.VERTEX_SHADER, VERTEX_SHADER));
+      gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER));
+      gl.linkProgram(program);
+      gl.useProgram(program);
+
+      const uniform = {};
+      ['uTime', 'uAmp', 'uScaleX', 'uScaleY', 'uPointSize', 'uHair', 'uDepthBias', 'uRot', 'uCenter', 'uAlpha', 'uRound']
+        .forEach(name => { uniform[name] = gl.getUniformLocation(program, name); });
+
+      const attrib = {
+        pos:    gl.getAttribLocation(program, 'aPos'),
+        color:  gl.getAttribLocation(program, 'aColor'),
+        normal: gl.getAttribLocation(program, 'aNormal'),
+        seed:   gl.getAttribLocation(program, 'aSeed'),
+      };
+      Object.values(attrib).forEach(loc => gl.enableVertexAttribArray(loc));
+
+      let buffers = null;
+
+      function upload() {
+        if (buffers) {
+          for (const name in buffers) {
+            for (const kind in buffers[name]) gl.deleteBuffer(buffers[name][kind].buffer);
+          }
+        }
+        buffers = {};
+        for (const name in groups) {
+          buffers[name] = {};
+          for (const kind of ['points', 'hairs', 'links']) {
+            const data = groups[name][kind];
+            const buffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+            buffers[name][kind] = { buffer, count: data.length / FLOATS_PER_VERTEX };
+          }
+        }
+        groups = null;
+      }
+
+      function draw(buf, mode, alpha, round, hair, depthBias) {
+        if (!buf.count) return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf.buffer);
+        gl.vertexAttribPointer(attrib.pos,    3, gl.FLOAT, false, BYTES_PER_VERTEX, 0);
+        gl.vertexAttribPointer(attrib.color,  3, gl.FLOAT, false, BYTES_PER_VERTEX, 12);
+        gl.vertexAttribPointer(attrib.normal, 3, gl.FLOAT, false, BYTES_PER_VERTEX, 24);
+        gl.vertexAttribPointer(attrib.seed,   2, gl.FLOAT, false, BYTES_PER_VERTEX, 36);
+        gl.uniform1f(uniform.uAlpha, alpha);
+        gl.uniform1f(uniform.uRound, round);
+        gl.uniform1f(uniform.uHair, hair);
+        gl.uniform1f(uniform.uDepthBias, depthBias);
+        gl.drawArrays(mode, 0, buf.count);
+      }
+
+      let canvasW = 1;
+      let canvasH = 1;
+      let dpr = 1;
+      let paused = false;
+      let time = 0;
+      let lastFrame = performance.now();
+      let mouseX = 0, mouseY = 0;
+      let rotX = 0, rotY = 0;
+      let zoom = 1;
+      let callaOn = true;
+      let vaseOn = false;
+      let closeUp = false;
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvasW = canvas.width  = Math.floor(innerWidth * dpr);
+        canvasH = canvas.height = Math.floor(innerHeight * dpr);
+        gl.viewport(0, 0, canvasW, canvasH);
+      }
+      addEventListener('resize', resize);
+      resize();
+
+      addEventListener('mousemove', (e) => {
+        mouseX = e.clientX / innerWidth * 2 - 1;
+        mouseY = e.clientY / innerHeight * 2 - 1;
+      });
+      addEventListener('wheel', (e) => {
+        zoom = clamp(zoom * (e.deltaY > 0 ? 0.93 : 1.07), 0.5, 3);
+      }, { passive: true });
+      addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+          paused = !paused;
+          e.preventDefault();
+          return;
+        }
+        switch (e.key.toLowerCase()) {
+          case 'r': baseSeed = (Math.random() * 4e9) >>> 0; build(); break;
+          case 'f': closeUp = !closeUp; build(); break;
+          case 'c': callaOn = !callaOn; break;
+          case 'v': vaseOn = !vaseOn; break;
+        }
+      });
+
+      function loop(now) {
+        requestAnimationFrame(loop);
+
+        const dt = Math.min(0.05, (now - lastFrame) / 1000);
+        lastFrame = now;
+        if (!paused) time += dt;
+
+        rotX += (mouseY * 0.3 - rotX) * 0.06;
+        rotY += (mouseX * 0.5 - rotY) * 0.06;
+        const cx = Math.cos(rotX), sx = Math.sin(rotX);
+        const cy = Math.cos(rotY), sy = Math.sin(rotY);
+
+        const aspect = canvasW / canvasH;
+        const viewH = (closeUp
+          ? Math.max(2.7, 2.6 / aspect)
+          : Math.max(sceneHeight * PAD, sceneWidth * PAD / aspect)) / zoom;
+
+        gl.clearColor(0, 0, 0, 1);
+        gl.depthMask(true);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.disable(gl.BLEND);
+
+        gl.uniform1f(uniform.uTime, time);
+        gl.uniform1f(uniform.uAmp, WOBBLE);
+        gl.uniform1f(uniform.uScaleX, 2 / viewH / aspect);
+        gl.uniform1f(uniform.uScaleY, 2 / viewH);
+        gl.uniform1f(uniform.uPointSize, dpr * Math.max(1.4, innerHeight / 420) * (closeUp ? 1.5 : 1));
+        gl.uniform3f(uniform.uCenter, closeUp ? 0 : sceneCenter[0], closeUp ? 0.02 : sceneCenter[1], 0);
+        gl.uniformMatrix3fv(uniform.uRot, false,
+          new Float32Array([cy, 0, -sy,   sy * sx, cx, cy * sx,   sy * cx, -sx, cy * cx]));
+
+        const visible = ['main'].concat(callaOn ? ['calla'] : [], vaseOn ? ['vase'] : []);
+
+        visible.forEach(name => draw(buffers[name].points, gl.POINTS, 1, 1, 0, 0));
+
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        visible.forEach(name => draw(buffers[name].links, gl.LINES, 0.2, 0, 0, 0));
+        visible.forEach(name => draw(buffers[name].hairs, gl.LINES, 0.7, 0, 1, 0.004));
+        gl.depthMask(true);
+      }
+
+      build();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
